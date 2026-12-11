@@ -32,18 +32,10 @@ dependencies {
     // sources import @RestController/@GetMapping from here.
     implementation 'org.springframework.boot:spring-boot-starter-web'
 
-    // MySQL driver for BOTH the jdbc module-store's DataSource and the provisioning database
-    // (protean.worker.db.auto-provision). protean declares its drivers optional and brings the jdbc starter itself.
+    // Data access: JDBC + the MySQL driver (host-bundled; modules are source-only). The jdbc module-store uses
+    // the same DataSource. The driver version is managed by the Spring Boot BOM.
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     runtimeOnly 'com.mysql:mysql-connector-j'
-
-    // Secured MCP: consumer-owned Spring Security. protean does not implement authentication — it delegates.
-    implementation 'org.springframework.boot:spring-boot-starter-security'
-    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
-    // ★ NEVER add spring-boot-starter-oauth2-authorization-server here. This app is a Resource Server: it
-    // VERIFIES tokens issued elsewhere. Making it issue its own would put the signing key inside /platform/mcp,
-    // which is a remote code execution surface protean explicitly does not sandbox — any module deployed with
-    // mcp.write could then read the key and mint itself mcp.admin, collapsing the scope separation SecurityConfig
-    // enforces. ResourceServerOnlyTest asserts the library is absent, so adding it back fails the build.
 
     // ===== [module-facing host classpath] =========================================================
     // Everything below is here for the DEPLOYED MODULES, not for this app. A module deploys as SOURCE and
@@ -54,9 +46,9 @@ dependencies {
     //   - Always `implementation`. `compileOnly` never reaches java.class.path, so the module would fail to
     //     compile at its first deploy — long after the app started cleanly.
     //   - Same reason the server must run via `./gradlew run` and not `java -jar` (see the NOTE below).
-    // ConfigMatchesSelectionTest asserts each of these is actually resolvable.
+    // ConfigMatchesSelectionTest asserts each jar listed here is actually resolvable.
     //
-    // Selected: rest_mvc only — spring-boot-starter-web above. Nothing else is module-facing in this sample.
+    // Nothing beyond spring-boot-starter-web (above) was selected for this sample.
     // ==============================================================================================
 
     // Self-check test (ConfigMatchesSelectionTest: application.yml == selected options). Brings JUnit 5 + snakeyaml.
@@ -68,7 +60,7 @@ tasks.named('test') {
 }
 
 application {
-    mainClass = 'com.example.i67ci.Application'
+    mainClass = 'com.example.i67y3.Application'
 }
 
 // Pin the JDK 21 launcher for `run` (runtime javac).

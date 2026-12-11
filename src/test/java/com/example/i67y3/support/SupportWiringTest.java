@@ -8,7 +8,7 @@
 //
 // No application context of the app is started: the filter and interceptor are driven directly, and the MVC wiring
 // runs in a minimal context holding only Boot's MVC autoconfiguration and these two classes.
-package com.example.i67ci.support;
+package com.example.i67y3.support;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

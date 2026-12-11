@@ -9,10 +9,9 @@ Dockerfile      text eol=lf
 *.sql           text eol=lf
 
 # ★ These are REQUIRED, not nice-to-have. Checked out as CRLF on a Windows clone with core.autocrlf=true:
-#     .env.example  → values copied into .env gain a trailing \r. OAUTH_ISSUER_URI becomes
-#                     "http://host:18094\r", so the string the Resource Server verifies differs character
-#                     for character from the `iss` the Authorization Server stamps — and the app starts
-#                     perfectly while every request 401s.
+#     .env.example  → values copied into .env gain a trailing \r. DB_HOST becomes "db.example\r" and
+#                     DB_PASSWORD gains an invisible character, so the database connection fails with a
+#                     message that does not look like a line-ending problem.
 #     .dockerignore → a pattern becomes ".env\r" and can fail to match. Those patterns are the only thing
 #                     keeping credentials out of the build context.
 .env.example    text eol=lf

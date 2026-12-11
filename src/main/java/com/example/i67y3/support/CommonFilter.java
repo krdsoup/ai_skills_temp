@@ -16,7 +16,7 @@
 //
 // Do not do blocking work here. Every request pays for it, and an SSE/streaming response keeps the thread for the
 // life of the stream.
-package com.example.i67ci.support;
+package com.example.i67y3.support;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
