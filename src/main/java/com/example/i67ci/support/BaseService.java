@@ -3,7 +3,7 @@
 // It is registered up front so that cross-cutting service logic can be added ONCE, later, without editing modules
 // that are already deployed. Have every module's service extend it:
 //
-//     public class OrdersService extends com.example.i67y3.support.BaseService { ... }
+//     public class OrdersService extends com.example.i67ci.support.BaseService { ... }
 //
 // Anything added here then reaches every module the next time it is (re)deployed, and no module source changes.
 //
@@ -32,7 +32,7 @@
 // use a TransactionTemplate. If you add shared transaction plumbing for every module, here is where it goes.
 //
 // Keep it abstract: it is a seam, never a bean on its own.
-package com.example.i67y3.support;
+package com.example.i67ci.support;
 
 public abstract class BaseService {
 }

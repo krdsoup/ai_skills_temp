@@ -1,5 +1,5 @@
 # =====================================================================
-# CI — protean-i67_y3-sample
+# CI — protean-i67_ci-sample
 # Gradle 8.14.5 (wrapper) · JDK 21 (runtime javac → JDK required) · Spring Boot 3.5.16
 #
 # build/test/package are ONE job on purpose: all three are the same Gradle invocation
@@ -117,6 +117,10 @@ jobs:
   #
   #   Talking over container names removes that assumption entirely → IDENTICAL behaviour hosted and
   #   self-hosted. Since PRs are hosted and pushes are self-hosted, both paths must work; this is not optional.
+  #
+  #   It also makes smoke #1 mean something. An expectation of `http://localhost:<port>` is self-evident (every
+  #   server calls itself that), whereas `http://<alias>:<port>` only matches when SERVER_HOST genuinely reaches
+  #   the advertised value.
   # ───────────────────────────────────────────────────────────────────
   image:
     needs: build-test
@@ -132,7 +136,8 @@ jobs:
       APP_CT: ci-app-${{ github.run_id }}-${{ github.run_attempt }}
       PROBE_CT: ci-probe-${{ github.run_id }}-${{ github.run_attempt }}
       # ★ The names used for communication are network ALIASES. They stay fixed even as container names change
-      #   per run. APP_HOST is the container alias and is also passed to the app as SERVER_HOST.
+      #   per run, which keeps the advertised strings stable.
+      #   APP_HOST must be two things at once: the container alias AND SERVER_HOST.
       APP_HOST: app
       DB_ALIAS: db
       # ★ Stands in for the external Authorization Server's issuer. This job uses a DELIBERATELY UNREACHABLE
@@ -145,21 +150,22 @@ jobs:
       #   The same value feeds the app's env and the smoke expectation — changing only one would make the
       #   smoke self-evident.
       EXPECTED_ISSUER: http://as.invalid:9300
-      # ★ SECURED_MCP = 'true' when protean.mcp.authorization.resource is set, else 'false'. The protected-resource
+      # The two values below were filled at generation:
+      #   SECURED_MCP = 'true' when protean.mcp.authorization.resource is set, else 'false'. The protected-resource
       #   document only exists on a secured app, so the steps below branch on this: an unsecured sample is probed
       #   for "answers HTTP at all" instead of spinning to "app never became ready".
-      #   DB_VENDOR = mysql | postgresql | h2 | other | none (the step-4 vendor; `none` = no data access). Only
-      #   mysql and postgresql get a database container — h2 is embedded, and for the rest there is no server this
-      #   job could stand up. This sample uses the jdbc module-store, whose pool opens at startup, so the app
-      #   does not start without its database.
-      SECURED_MCP: 'false'
+      #   DB_VENDOR = mysql | postgresql | h2 | other | none (the vendor of spring.datasource; `none` = there is
+      #   none). Only mysql and postgresql get a database container — h2 is embedded, and for the rest there is no
+      #   server this job could stand up. Unless the jdbc module-store is on, the app starts without one (Hikari
+      #   connects lazily).
+      SECURED_MCP: 'true'
       DB_VENDOR: 'mysql'
       # Same as the application.yml / Dockerfile ENV default. The job's network is isolated so there is no
-      # collision risk; the point is to run the image on its default port.
-      APP_PORT: '18093'
+      # collision risk; the point is to verify the default actually reaches the advertised value.
+      APP_PORT: '18094'
       # Credentials for a container that lives only inside this job. Deliberately unlike any real account —
       # a name left in the repository should exist nowhere.
-      DB_NAME: 'appdb'
+      DB_NAME: 'i67_ci'
       DB_USER: ci-db-user
       DB_PW: ci-db-pw
       DB_ROOT_PW: root-pw
@@ -173,8 +179,8 @@ jobs:
         run: |
           set -e
           docker network create "$NET"
-          # The database container follows the vendor the project was generated for. With the jdbc
-          # module-store the app connects at startup, so another vendor's database would stop it there.
+          # The database container follows the vendor the project was generated for. Starting MySQL for a
+          # PostgreSQL project would stop the app at startup (the jdbc module-store connects then).
           case "$DB_VENDOR" in
             mysql)
               docker run -d --name "$DB_CT" --network "$NET" --network-alias "$DB_ALIAS" \
@@ -218,7 +224,7 @@ jobs:
         with:
           context: .
           load: true                   # Load into the local daemon. No registry.
-          tags: protean-i67_y3-sample:${{ github.sha }}
+          tags: protean-i67_ci-sample:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # No `docker save` artifact: the runtime JDK image is ~500MB (the copied JDK alone is ~220MB, even after
@@ -246,7 +252,7 @@ jobs:
             -e SERVER_HOST="$APP_HOST" \
             "${auth_env[@]}" \
             "${db_env[@]}" \
-            protean-i67_y3-sample:${{ github.sha }}
+            protean-i67_ci-sample:${{ github.sha }}
 
       # Smoke curls run via docker exec: the job step's shell lives inside the runner container and cannot
       # reach $NET. Running `docker run --rm` per loop iteration would create 60 containers, so one probe

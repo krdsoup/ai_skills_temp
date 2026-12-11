@@ -1,5 +1,5 @@
 # =====================================================================
-# protean-i67_y3-sample — Docker image (Spring Boot 3.5.16 / JDK 21)
+# protean-i67_ci-sample — Docker image (Spring Boot 3.5.16 / JDK 21)
 #
 # TWO CONSTRAINTS FORCE THE SHAPE OF THIS IMAGE. Neither is a matter of taste.
 #
@@ -11,7 +11,7 @@
 #     nested at BOOT-INF/lib/*.jar, so java.class.path holds only the fat jar itself and every type a module
 #     imports (mybatis, swagger-annotations, …) fails to resolve.
 #     → explode the fat jar and run a flat classpath:
-#         java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.example.i67y3.Application
+#         java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.example.i67ci.Application
 #       (the same flat classpath `./gradlew run` produces — see the matching note in build.gradle)
 #
 # Design rationale in full: docs/docker.md.
@@ -45,7 +45,7 @@ RUN ./gradlew --no-daemon --console=plain bootJar
 
 # fat jar → flat classpath layout. Result: /layout/{BOOT-INF/classes,BOOT-INF/lib,META-INF,org}
 # The jar is looked up, not named: with `isolation.mode=container` build.gradle gives the bootJar the `boot`
-# classifier (protean-i67_y3-sample-boot.jar), and a fixed name would fail this step. bootJar alone builds no
+# classifier (protean-i67_ci-sample-boot.jar), and a fixed name would fail this step. bootJar alone builds no
 # `-plain` jar, but exclude it anyway so a later `build` in this stage cannot change which jar is picked.
 RUN mkdir -p /layout && cd /layout \
  && BOOT_JAR="$(ls /src/build/libs/*.jar | grep -v -- '-plain\.jar$' | head -n 1)" \
@@ -76,8 +76,8 @@ COPY --from=build /opt/java/openjdk /opt/java/openjdk
 # ★ The module-store directory is created and chowned IN THE IMAGE. A named volume inherits the ownership of
 #   its mount point as it exists in the image — without this the volume is created root-owned and the non-root
 #   process cannot write modules, which fails at the first deploy rather than at startup.
-#   This sample uses the jdbc module-store, so the deployed modules live in the database and this directory is
-#   inert; it is kept, with PROTEAN_MODULESTORE_DIR and the volume, so the store can be switched back.
+#   (Unused with the jdbc module-store — modules are kept in the database. Kept so the store can be switched
+#   back to the filesystem backend.)
 RUN useradd -r -u 1001 -m -d /home/app app \
  && mkdir -p /app /var/lib/protean/modules \
  && chown -R app:app /app /var/lib/protean
@@ -95,24 +95,41 @@ COPY --from=build --chown=app:app /layout/META-INF         /app/META-INF
 
 USER app
 
-ENV SERVER_PORT=18093 \
+ENV SERVER_PORT=18094 \
     SERVER_HOST=localhost \
     PROTEAN_MODULESTORE_DIR=/var/lib/protean/modules \
     JAVA_OPTS="-XX:MaxRAMPercentage=75.0"
 # ★ PROTEAN_MODULESTORE_DIR — this exact spelling. Relaxed binding maps it to protean.modulestore.dir, whose
 #   uniform form equals protean.module-store.dir. PROTEAN_MODULE_STORE_DIR does NOT match (the extra underscore
-#   makes it a different key).
+#   makes it a different key). Unused with the jdbc module-store — modules are kept in the database.
+#
+# ★ OAUTH_ISSUER_URI gets no default ON PURPOSE. This app is a Resource Server: the value is the EXTERNAL
+#   Authorization Server's issuer identifier, which only the operator knows. Unset → SecurityConfig refuses to
+#   start, which is the correct behaviour for an RCE surface. A WRONG value starts perfectly and 401s every
+#   request — see docs/docker.md.
 
-EXPOSE 18093
+EXPOSE 18094
 VOLUME ["/var/lib/protean/modules"]
 
-# Unsecured sample: healthy as soon as it answers HTTP at all (the probe requests / and accepts any status line).
+# /platform/modules cannot be used as the probe: SecurityConfig chain @Order(1) locks GET /platform/** behind
+# SCOPE_mcp.read|write, so an unauthenticated request is 401.
+#
+# ★ Probe the PROTECTED-RESOURCE metadata, never /.well-known/oauth-authorization-server — that endpoint exists
+#   only on an Authorization Server, and this app is not one, so it answers 404 and the container would sit
+#   permanently unhealthy. protean publishes protected-resource metadata whenever
+#   protean.mcp.authorization.resource is set, and it falls to chain #2 (permitAll) → unauthenticated 200.
+#   It also happens to test the thing that matters: whether an MCP client can discover where to get a token.
+#   (There is no actuator in this app.) ResourceServerOnlyTest pins both states — this one 200, that one 404.
+#
+# ★ The first test in the CMD below compares a flag filled at generation: 'true' when
+#   protean.mcp.authorization.resource is set. Without it that document does not exist (404 forever →
+#   permanently unhealthy), so an unsecured sample is healthy as soon as it answers HTTP at all.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
-  CMD bash -c 'if [ "false" = "true" ]; then p=/.well-known/oauth-protected-resource; want=" 200"; else p=/; want="^HTTP/"; fi; \
-      exec 3<>/dev/tcp/127.0.0.1/${SERVER_PORT:-18093} && \
+  CMD bash -c 'if [ "true" = "true" ]; then p=/.well-known/oauth-protected-resource; want=" 200"; else p=/; want="^HTTP/"; fi; \
+      exec 3<>/dev/tcp/127.0.0.1/${SERVER_PORT:-18094} && \
       printf "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n" "$p" >&3 && \
       head -n 1 <&3 | grep -q "$want"' || exit 1
 
 # The classpath is quoted so the shell does not glob it and the JVM expands lib/* itself → a flat
 # java.class.path. exec form → java becomes PID 1 and receives docker stop's SIGTERM directly (graceful shutdown).
-ENTRYPOINT ["sh","-c","exec java $JAVA_OPTS -cp \"/app/BOOT-INF/classes:/app/BOOT-INF/lib/*\" com.example.i67y3.Application"]
+ENTRYPOINT ["sh","-c","exec java $JAVA_OPTS -cp \"/app/BOOT-INF/classes:/app/BOOT-INF/lib/*\" com.example.i67ci.Application"]

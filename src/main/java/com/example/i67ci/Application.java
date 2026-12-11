@@ -1,4 +1,4 @@
-package com.example.i67y3;
+package com.example.i67ci;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

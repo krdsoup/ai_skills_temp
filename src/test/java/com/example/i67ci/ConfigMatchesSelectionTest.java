@@ -1,8 +1,7 @@
 // Verifies the generated application.yml matches the capabilities selected when this sample was scaffolded.
 // It loads application.yml from the classpath and asserts the chosen keys — it does NOT start the
 // server (no port bind, no DB), so it is safe to run anywhere with `./gradlew test`.
-// Requires testImplementation 'org.springframework.boot:spring-boot-starter-test'.
-package com.example.i67y3;
+package com.example.i67ci;
 
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
@@ -46,15 +45,31 @@ class ConfigMatchesSelectionTest {
     @Test
     void configMatchesSelection() {
         Map<String, Object> cfg = config();
-        assertEquals("in-process", cfg.get("protean.isolation.mode"));
+        assertEquals("worker", cfg.get("protean.isolation.mode"));
         assertEquals(true, cfg.get("protean.mcp.enabled"));
+        assertEquals("http://${SERVER_HOST:localhost}:${SERVER_PORT:18094}/platform/mcp",
+                cfg.get("protean.mcp.authorization.resource"));
+        assertEquals(java.util.List.of("${OAUTH_ISSUER_URI}"),
+                cfg.get("protean.mcp.authorization.authorization-servers"));
+        assertEquals(java.util.List.of("mcp.read", "mcp.write", "mcp.admin"),
+                cfg.get("protean.mcp.authorization.scopes-supported"));
+        assertEquals(java.util.List.of("header"), cfg.get("protean.mcp.authorization.bearer-methods-supported"));
         assertEquals("jdbc", cfg.get("protean.module-store.backend"));
         assertEquals(true, cfg.get("protean.bridge.auth-enabled"));
+        assertEquals(true, cfg.get("protean.worker.db.auto-provision"));
+        assertEquals("mysql", cfg.get("protean.worker.db.dialect"));
+        assertEquals("${WORKER_DB_ADMIN_URL:jdbc:mysql://localhost:3306/?sslMode=REQUIRED}",
+                cfg.get("protean.worker.db.admin-url"));
+        assertEquals("protean_admin", cfg.get("protean.worker.db.admin-username"));
+        // A generated throwaway that must match init/00-provision-admin.sql — asserted as written.
+        assertEquals("${WORKER_DB_ADMIN_PASSWORD:HfyXLjm9tAffLvBJxiodTYwE}", cfg.get("protean.worker.db.admin-password"));
+        assertEquals(java.util.List.of("tenant_a"), cfg.get("protean.worker.db.scopes"));
     }
 
     @Test
     void selectedFragmentsPresent() {
-        assertDoesNotThrow(() -> Class.forName("com.example.i67y3.support.BaseService"));        // common-support
+        assertDoesNotThrow(() -> Class.forName("com.example.i67ci.SecurityConfig"));          // secured MCP
+        assertDoesNotThrow(() -> Class.forName("com.example.i67ci.support.BaseService"));     // common-support
     }
 
     /**
@@ -68,6 +83,6 @@ class ConfigMatchesSelectionTest {
      */
     @Test
     void moduleFacingDependenciesResolvable() {
-        assertDoesNotThrow(() -> Class.forName("org.springframework.web.bind.annotation.RestController"));  // rest_mvc
+        assertDoesNotThrow(() -> Class.forName("org.springframework.web.bind.annotation.RestController")); // rest_mvc
     }
 }

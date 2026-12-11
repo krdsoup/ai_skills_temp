@@ -5,4 +5,4 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '0.9.0'
 }
 
-rootProject.name = 'protean-i67_y3-sample'
+rootProject.name = 'protean-i67_ci-sample'

@@ -9,7 +9,7 @@
 //
 // addPathPatterns is left at the default (everything). Narrow it if a concern should skip the control plane:
 //     .excludePathPatterns("/platform/**", "/.well-known/**")
-package com.example.i67y3.support;
+package com.example.i67ci.support;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;

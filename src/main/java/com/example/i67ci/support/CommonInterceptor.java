@@ -13,7 +13,7 @@
 // make every module look broken — if you add a rejection path, write the response status before returning false.
 //
 // Registered by WebSupportConfig; an interceptor bean alone does nothing.
-package com.example.i67y3.support;
+package com.example.i67ci.support;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
