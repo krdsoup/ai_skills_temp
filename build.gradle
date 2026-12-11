@@ -1,0 +1,81 @@
+// Standalone server that consumes Protean as a published jar (not from source).
+// Publish the library once from the protean repo first (only for a SNAPSHOT / not-yet-on-Central version):
+//     cd <protean repo> && ./gradlew publishToMavenLocal
+// Modules compile at runtime with javac, so a JDK (not a JRE) is required.
+
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.5.16'
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'application'
+}
+
+repositories {
+    // Central FIRST. Listed first, mavenLocal would shadow a released version with whatever copy of the same
+    // coordinate happens to sit in ~/.m2 — and Gradle trusts a local hit without checking it is complete.
+    mavenCentral() // resolves a released version + everything else
+    // mavenLocal is here for ONE thing: a locally-published protean SNAPSHOT, which Central never hosts.
+    mavenLocal {
+        content { includeGroup 'org.htcom' }
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21) // runtime javac → JDK required
+    }
+}
+
+dependencies {
+    implementation 'org.htcom:protean:0.0.2'
+    // Also module-facing (module_classpath `rest_mvc`): protean registers module routes at runtime, and module
+    // sources import @RestController/@GetMapping from here.
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+
+    // MySQL driver for BOTH the jdbc module-store's DataSource and the provisioning database
+    // (protean.worker.db.auto-provision). protean declares its drivers optional and brings the jdbc starter itself.
+    runtimeOnly 'com.mysql:mysql-connector-j'
+
+    // Secured MCP: consumer-owned Spring Security. protean does not implement authentication — it delegates.
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
+    // ★ NEVER add spring-boot-starter-oauth2-authorization-server here. This app is a Resource Server: it
+    // VERIFIES tokens issued elsewhere. Making it issue its own would put the signing key inside /platform/mcp,
+    // which is a remote code execution surface protean explicitly does not sandbox — any module deployed with
+    // mcp.write could then read the key and mint itself mcp.admin, collapsing the scope separation SecurityConfig
+    // enforces. ResourceServerOnlyTest asserts the library is absent, so adding it back fails the build.
+
+    // ===== [module-facing host classpath] =========================================================
+    // Everything below is here for the DEPLOYED MODULES, not for this app. A module deploys as SOURCE and
+    // RuntimeCompiler builds its classpath from java.class.path, inherited from this JVM — so every package a
+    // module's source imports must resolve HERE. There is no per-module dependency declaration.
+    //
+    // Consequences worth knowing before you edit this block:
+    //   - Always `implementation`. `compileOnly` never reaches java.class.path, so the module would fail to
+    //     compile at its first deploy — long after the app started cleanly.
+    //   - Same reason the server must run via `./gradlew run` and not `java -jar` (see the NOTE below).
+    // ConfigMatchesSelectionTest asserts each of these is actually resolvable.
+    //
+    // Selected: rest_mvc only — spring-boot-starter-web above. Nothing else is module-facing in this sample.
+    // ==============================================================================================
+
+    // Self-check test (ConfigMatchesSelectionTest: application.yml == selected options). Brings JUnit 5 + snakeyaml.
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+application {
+    mainClass = 'com.example.i67ci.Application'
+}
+
+// Pin the JDK 21 launcher for `run` (runtime javac).
+// NOTE: run the server with `./gradlew run` (exploded classpath). Do NOT `java -jar` the bootJar — the runtime
+// module compiler reads java.class.path and cannot see a fat jar's nested BOOT-INF/lib.
+tasks.named('run') {
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}

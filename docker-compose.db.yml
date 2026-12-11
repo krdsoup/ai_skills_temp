@@ -1,0 +1,39 @@
+# Local MySQL for the i67_ci sample: database / user / password = i67_ci / i67_ci / i67_ci1234.
+# That account is application.yml's spring.datasource: the jdbc module-store keeps the deployed modules in
+# database i67_ci. The same instance is the provisioning database of protean.worker.db.auto-provision: protean
+# connects as the admin that init/00-provision-admin.sql creates and adds one database + account per scope.
+#   docker compose -f docker-compose.db.yml up -d   |   … down   |   … down -v  (wipe — every deployed module and every scope database too)
+# ★ Pin the project name. This file sits next to the APP's docker-compose.yml; without a name both would share
+#   the directory's project and `docker compose down` on one would report the other's containers as orphans.
+#   The name also fixes the network the app joins: i67-ci-db_default.
+name: i67-ci-db
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: protean-i67_ci-mysql
+    ports:
+      # Loopback only. A bare "3306:3306" binds 0.0.0.0 and offers this demo database — and its demo password —
+      # to the whole network. Only the app on this host needs it.
+      - "127.0.0.1:3306:3306"
+    environment:
+      # No fixed root password: the image generates one and prints it once to the container log
+      # ("GENERATED ROOT PASSWORD"). Nothing here uses root — the healthcheck and the app's spring.datasource use the account below.
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: i67_ci
+      MYSQL_USER: i67_ci
+      MYSQL_PASSWORD: i67_ci1234
+    volumes:
+      - protean-i67_ci-mysql-data:/var/lib/mysql
+      - ./init:/docker-entrypoint-initdb.d:ro   # *.sql runs on FIRST boot of a fresh volume
+    healthcheck:
+      # Over TCP (-h 127.0.0.1), not the socket: the temporary server the image runs while it initializes a fresh
+      # volume listens on the socket only, so a socket ping reports "healthy" a few seconds before port 3306
+      # accepts a connection and `docker compose up -d --wait` returns too early (measured on mysql:8.4).
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ui67_ci", "-pi67_ci1234"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  protean-i67_ci-mysql-data:

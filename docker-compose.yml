@@ -1,0 +1,128 @@
+# protean-i67_ci-sample — the app alone. A server database, if this project has one, is ALREADY RUNNING.
+#
+#   docker compose -f docker-compose.db.yml up -d --wait   # the database first — this app joins its network
+#   cp .env.example .env             # fill in every value this file guards with :? below
+#   docker compose up -d --build
+#   docker compose logs -f
+#   docker compose ps                # wait for STATUS to read (healthy)
+#   docker compose down              # stops the app
+#   docker compose down -v           # also drops the module-store volume — unused with the jdbc module-store
+#                                    # (modules are kept in the database; docker-compose.db.yml's down -v loses them)
+#
+# Rationale and troubleshooting: docs/docker.md   Credentials: docs/secrets.md
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: protean-i67_ci-sample:${IMAGE_TAG:-local}
+    container_name: i67-ci
+    restart: unless-stopped
+    # ⚠ unless-stopped only revives an EXITED container. One that keeps running while unhealthy is not
+    #   restarted — check STATUS with `docker compose ps` yourself.
+
+    ports:
+      # ★ THE SAME NUMBER ON BOTH SIDES. Not a mistake.
+      #   protean.mcp.authorization.resource is assembled as
+      #   http://${SERVER_HOST}:${SERVER_PORT}/platform/mcp, and inside the container SERVER_PORT is the BIND
+      #   port. Publish them differently (say "9300:18094") and discovery hands MCP clients
+      #   http://<host>:18094/platform/mcp while the host actually listens on 9300, where nothing answers.
+      #   This is what application.yml's `# ONE port concept` comment requires.
+      #   To change the external port, change SERVER_PORT alone — OAUTH_ISSUER_URI names an EXTERNAL
+      #   Authorization Server, so it does not move with this port.
+      - "${SERVER_PORT:-18094}:${SERVER_PORT:-18094}"
+
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-18094}
+      # The ADVERTISED hostname, not a bind address (that would be server.address). Behind a reverse proxy, put
+      # the name the client sees.
+      SERVER_HOST: ${SERVER_HOST:-localhost}
+
+      # ★ REQUIRED, and ★ NOT this app's own address — it is the EXTERNAL Authorization Server's issuer.
+      #   It must equal that server's issuer identifier character for character. Get it wrong and the app starts
+      #   perfectly while every request 401s — the hardest failure in this project to diagnose.
+      #   The :? guard stops compose before the container is even created, so the cause is visible immediately
+      #   instead of being dug out of the logs.
+      OAUTH_ISSUER_URI: ${OAUTH_ISSUER_URI:?set OAUTH_ISSUER_URI in .env. It is the EXTERNAL Authorization Server's issuer and must match its issuer identifier character for character, e.g. http://auth.example.internal:9300 (see .env.example)}
+
+      # ★ DB_HOST and DB_USER carry :? guards even though application.yml DOES have fallbacks for both —
+      #   application.yml uses ${DB_HOST:localhost} in the JDBC URL and ${DB_USER:i67_ci} for the user. That
+      #   is exactly why the guards are here: those fallbacks are chosen to be safe to PUBLISH, not to be correct
+      #   in a container.
+      #
+      #   `localhost` INSIDE A CONTAINER IS THE CONTAINER ITSELF. Nothing listens on the DB port there, so an
+      #   omitted DB_HOST does not fall back to your database — it falls back to a connection refused, and the
+      #   jdbc module-store connects at startup, so a wrong or missing value stops the app. The guard turns that
+      #   into a compose error before the container is created. Same for DB_USER: the fallback names the
+      #   database, which is only sometimes also the account name.
+      DB_HOST: ${DB_HOST:?set DB_HOST in .env. The application.yml fallback is `localhost`, which inside this container means the container itself — it will never reach an external database}
+      # The fallback is the VENDOR's default port, so an omitted DB_PORT cannot override
+      # application.yml with another vendor's number.
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:?set DB_USER in .env (the application.yml fallback is the database name, not necessarily this deployment's account)}
+      # The schema name is hardcoded in application.yml's JDBC URL — only host/port/user/password change here.
+      # To change anything else, override the whole URL with SPRING_DATASOURCE_URL.
+
+      # ★ WHY THIS GUARD EXISTS (details in docs/secrets.md):
+      #   the @ConfigurationProperties Binder LEAVES an unresolved ${...} as a literal string
+      #   (ignoreUnresolvablePlaceholders=true). So omitting DB_PASSWORD lets the app start completely normally,
+      #   banner and all — it does NOT die loudly the way a missing OAUTH_ISSUER_URI does.
+      #
+      #   ⚠ The jdbc module-store connects at startup, so a wrong value stops the app with
+      #   `Failed to obtain JDBC Connection`. This guard names the cause before that. Do not remove it.
+      #
+      #   Whether application.yml carries a password fallback at all depends on the connection mode:
+      #   a DOCKER database gets ${DB_PASSWORD:<generated>} — throwaway, and it must match the
+      #   compose file — while an EXISTING server gets ${DB_PASSWORD} with no fallback, because there the value is
+      #   a live secret that must not be committed. The guard is right either way: with a fallback it stops a
+      #   deployment from silently using the generated demo password against a real server.
+      DB_PASSWORD:           ${DB_PASSWORD:?set DB_PASSWORD in .env}
+
+      # ★ The provisioning ADMIN connection: the account protean creates each scope's database and login with.
+      #   application.yml's fallback URL says `localhost`, which inside this container is the container itself,
+      #   so the URL is required here for the same reason DB_HOST is. With the docker provisioning database
+      #   (docker-compose.db.yml) the host is that database's container name — see .env.example.
+      #
+      #   ⚠ NEITHER VALUE IS CHECKED AT STARTUP. protean opens the admin connection at the first deploy into a
+      #   scope, and again at every restart to bring the deployed modules back. A wrong or missing value starts
+      #   the app cleanly; then the first deploy fails, or after a restart the log reads
+      #   `reconcile: recovered 0/N modules` and every module route answers 404. These guards are the early warning.
+      WORKER_DB_ADMIN_URL: ${WORKER_DB_ADMIN_URL:?set WORKER_DB_ADMIN_URL in .env. The application.yml fallback is a localhost URL, which inside this container means the container itself (see .env.example)}
+      WORKER_DB_ADMIN_PASSWORD: ${WORKER_DB_ADMIN_PASSWORD:?set WORKER_DB_ADMIN_PASSWORD in .env}
+
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0}
+
+      # PROTEAN_MODULESTORE_DIR is already in the image ENV — not repeated here.
+
+    volumes:
+      # The filesystem module-store (PROTEAN_MODULESTORE_DIR) — unused with the jdbc module-store: modules are
+      # kept in the database. Kept so the store can be switched back.
+      - i67-ci-modules:/var/lib/protean/modules
+
+    # Joins the app to the docker provisioning database's own compose network, so the admin URL — and the URL
+    # protean derives from it for every scope — can name that database's container. Its port is published on the
+    # host's loopback only, which a container cannot reach. `default` stays listed: naming any network drops the
+    # implicit one.
+    # ★ The network is EXTERNAL: start the database first (docker compose -f docker-compose.db.yml up -d --wait),
+    #   or compose stops with "network i67-ci-db_default declared as external, but could not be found".
+    networks:
+      - default
+      - provision-db
+
+    # healthcheck is INHERITED from the Dockerfile's HEALTHCHECK. Do not restate it here — compose's CMD-SHELL
+    # is /bin/sh (dash), where the bash-only /dev/tcp trick fails silently.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  i67-ci-modules:
+
+# The other half of the provision-db network block on the app service.
+networks:
+  provision-db:
+    external: true
+    name: i67-ci-db_default

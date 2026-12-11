@@ -1,0 +1,15 @@
+# Gradle build outputs
+.gradle/
+build/
+
+# Runtime server log (from `./gradlew run`)
+run.log
+
+# Local compose environment. Holds DB_PASSWORD, which lives in no committed file.
+# .env.example is the committed template. See docs/secrets.md.
+.env
+.env.local
+
+# NOTE: docs/ is COMMITTED on purpose. Keeping infra docs in a gitignored directory means
+# nobody who clones the repository can read the deployment policy, and every "see docs/..." pointer in the
+# workflows dangles. Do not add docs/ here.

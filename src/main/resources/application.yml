@@ -1,0 +1,109 @@
+# SECURITY: protean.mcp is an RCE surface (it compiles and hot-loads submitted sources). Enabling it with no auth
+# is a LOCAL demo only; production needs Bearer/OAuth (Spring Security) + a ModuleActionAuthorizer policy.
+server:
+  # ONE port concept. SERVER_PORT drives the bind port here AND the advertised address under
+  # protean.mcp.authorization.resource — splitting them would let discovery hand clients a port nothing listens on.
+  #
+  # The NAME is load-bearing, not just the value: SERVER_PORT is the env var Spring Boot already relaxed-binds to
+  # server.port, and OS environment variables outrank application.yml. Under any other name (MCP_PORT, …) a caller
+  # setting SERVER_PORT would still change the bind port WITHOUT updating the advertised URL, so the two could
+  # drift. Sharing the name collapses both paths onto one variable. setup.sh uses the same name.
+  port: ${SERVER_PORT:18094}
+
+spring:
+  application:
+    name: protean-i67_ci-sample
+
+  # Put a deployed module's error MESSAGE in the response body. Without this a ResponseStatusException carrying a
+  # written explanation reaches the caller as a bare {"status":404,"error":"Not Found"} — the text is dropped and
+  # nothing logs that it was.
+  #
+  # A module cannot fix this from its own side: a @RestControllerAdvice in the module is never collected because
+  # the module lives in a CHILD ApplicationContext.
+  #
+  # Trade-off: error responses become application/problem+json (RFC 9457) app-wide, with the text under `detail`.
+  mvc:
+    problemdetails:
+      enabled: true
+
+  # The DataSource of the jdbc module-store (protean.module-store.backend: jdbc below). It is the docker MySQL of
+  # docker-compose.db.yml — the same instance protean.worker.db.auto-provision creates scope databases in. protean
+  # creates its store tables (module, module_version, module_scope) itself; no init SQL is needed for them.
+  # ★ The store opens this pool AT STARTUP, so the database has to be up before the app: a wrong or missing DB_*
+  #   value stops the app with `Failed to obtain JDBC Connection`.
+  # The password fallback is the generated demo password docker-compose.db.yml also carries — the two must agree.
+  # Inside a container `localhost` is the container itself; there DB_HOST is the database container's name.
+  datasource:
+    url: "jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/i67_ci?useSSL=false&allowPublicKeyRetrieval=true&preserveInstants=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${DB_USER:i67_ci}
+    password: ${DB_PASSWORD:i67_ci1234}
+
+  # The MCP control plane (/platform/**) is an OAuth2 Resource Server — see SecurityConfig.
+  #
+  # issuer-uri has NO DEFAULT on purpose: unset means the app will not start, because condition evaluation on
+  # Boot's jwtDecoderByIssuerUri resolves it through the Environment and rejects an unresolvable placeholder.
+  # Empty/malformed values DO get past Spring, which is why SecurityConfig's constructor rejects those.
+  #
+  # audiences is ${protean.mcp.authorization.resource:} — one expression, never a repeated literal. The issuer is
+  # shared, so `iss` alone does not prove a token was meant for this app; audience does. The ':' fallback lets the
+  # blank case reach SecurityConfig's guard instead of failing as an unresolvable placeholder.
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OAUTH_ISSUER_URI}
+          audiences: ${protean.mcp.authorization.resource:}
+
+protean:
+  isolation:
+    mode: worker                  # in-process | worker | container (data-access/shared-beans need in-process)
+  mcp:
+    enabled: true
+    authorization:
+      # The identifier MCP clients discover and then CALL, so it must be the EXTERNALLY visible address — hence
+      # SERVER_HOST/SERVER_PORT rather than a hardcoded localhost. protean emits the string verbatim (no
+      # validation). SERVER_HOST is the advertised hostname, NOT a bind address (that would be server.address);
+      # behind a reverse proxy the two diverge and want separate variables.
+      #
+      # The fallbacks are load-bearing: protean registers the metadata endpoint under
+      # @ConditionalOnProperty(name = "protean.mcp.authorization.resource"), so an empty value makes discovery
+      # SILENTLY DISAPPEAR rather than fail loudly. Keep a fallback on every placeholder here.
+      #
+      # LIMITATION: the scheme is fixed to http. Behind TLS termination this advertises http:// and a client that
+      # string-compares the resource identifier will reject it — switch to https (or add a SERVER_SCHEME
+      # variable) at that point. A standard-port deployment also still gets an explicit :443/:80 in the URL.
+      resource: http://${SERVER_HOST:localhost}:${SERVER_PORT:18094}/platform/mcp
+      # Advertised to MCP clients as WHERE TO GET A TOKEN: the EXTERNAL Authorization Server, the same value as the
+      # JWT issuer above. It must be reachable from the client as well as from this server.
+      authorization-servers: ["${OAUTH_ISSUER_URI}"]
+      # OAuth scopes (not DB tenants). SecurityConfig gates on exactly these three names.
+      scopes-supported: [mcp.read, mcp.write, mcp.admin]
+      bearer-methods-supported: [header]
+  module-store:
+    # Module descriptors persist in spring.datasource above; restored via reconcile on restart.
+    backend: jdbc
+  bridge:
+    # ★ ALWAYS ON, whatever was selected. protean registers POST /__bridge/invoke (a reflective call into any
+    #   host bean) on every non-worker host, and its guard loads only with this key (library default: false).
+    #   Leave the secret unset: protean generates one per JVM for its own workers, so nothing else can call it.
+    auth-enabled: true
+  worker:
+    db:
+      # Deploy means "select a SCOPE" (a DB tenant): each scope gets one MySQL database + one account of the same
+      # name, created through the admin account below at the FIRST deploy into it. Every module deploy must name
+      # an ACTIVE scope.
+      # ⚠ Provisioning is LAZY: the admin connection opens at the first deploy into a scope and again at every
+      #   restart that has modules to bring back — never at startup. A wrong admin URL or password starts cleanly.
+      auto-provision: true
+      dialect: mysql
+      # The fallback serves the host-run path (./setup.sh). A containerised app sets WORKER_DB_ADMIN_URL, because
+      # inside a container `localhost` is the container itself.
+      admin-url: "${WORKER_DB_ADMIN_URL:jdbc:mysql://localhost:3306/?sslMode=REQUIRED}"
+      admin-username: protean_admin
+      # The fallback is the generated demo password that init/00-provision-admin.sql creates the admin with —
+      # the two must agree. It only opens the throwaway docker database.
+      admin-password: ${WORKER_DB_ADMIN_PASSWORD:HfyXLjm9tAffLvBJxiodTYwE}
+      # Seed scopes registered (ACTIVE) at boot. Never name a scope protean_admin, i67_ci, mysql, sys,
+      # information_schema or performance_schema — protean uses the name unprefixed as database AND account.
+      scopes: [tenant_a]
