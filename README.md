@@ -330,3 +330,5 @@ i67_ci/
     ├── main/resources/application.yml            # selected protean.* config
     └── test/java/com/example/i67ci/                   # ConfigMatchesSelectionTest, ResourceServerOnlyTest, support/SupportWiringTest
 ```
+
+<!-- PR path test: CI on ubuntu-latest, Deploy must skip -->
